@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Beer Inventory Management</title>
+  <style>
+    :root{font-family:system-ui,-apple-system,Segoe UI,Roboto,'Helvetica Neue',Arial}
+    body{margin:0;padding:18px;background:#f5f7fb;color:#111}
+    h1{font-size:1.4rem;margin:0 0 10px}
+    .wrap{max-width:1100px;margin:0 auto;background:#fff;padding:16px;border-radius:10px;box-shadow:0 6px 20px rgba(16,24,40,0.06)}
+    .cols{display:grid;grid-template-columns:1fr 420px;gap:18px}
+    label{display:block;margin:6px 0 4px;font-weight:600}
+    input[type=number],select,input[type=text]{width:100%;padding:8px;border-radius:6px;border:1px solid #d6d9e6}
+    button{padding:8px 12px;border-radius:8px;border:0;background:#0b69ff;color:#fff;cursor:pointer}
+    button.ghost{background:#eef2ff;color:#0b69ff;border:1px solid #dbe7ff}
+    table{width:100%;border-collapse:collapse;margin-top:10px}
+    th,td{padding:8px;border-bottom:1px solid #eef1f7;text-align:left;font-size:0.95rem}
+    .muted{color:#6b7280;font-size:0.9rem}
+    .controls{display:flex;gap:8px;flex-wrap:wrap}
+    .small{font-size:0.85rem;padding:6px 8px}
+    .success{color:green}
+    .danger{color:#b91c1c}
+    .history{max-height:260px;overflow:auto;padding:8px;border:1px dashed #e6e9f2;border-radius:8px;background:#fbfdff}
+    .flex{display:flex;gap:8px;align-items:center}
+    .center{display:flex;justify-content:center}
+    footer{margin-top:12px;font-size:0.85rem;color:#6b7280}
+  </style>
+</head>
+<body>
+  <div class="wrap" role="application">
+    <h1>Beer Inventory Management</h1>
+    <p class="muted">Record purchases (incoming) and sales (to clients). Data is saved in your browser (localStorage). You can export/import CSV.</p>
+
+    <div class="cols">
+      <div>
+        <section>
+          <h2 style="font-size:1.05rem;margin-top:6px">Current Stock</h2>
+          <div id="inventory-wrap"></div>
+        </section>
+
+        <section style="margin-top:14px">
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <h2 style="font-size:1.05rem">Transactions</h2>
+            <div class="controls">
+              <button id="exportCsv" class="small ghost">Export CSV</button>
+              <button id="resetData" class="small">Reset All</button>
+            </div>
+          </div>
+          <div class="history" id="txHistory" aria-live="polite"></div>
+        </section>
+      </div>
+
+      <aside>
+        <div style="border:1px solid #eef1f7;padding:12px;border-radius:8px">
+          <h3 style="margin:0 0 6px">Record Purchase (Add stock)</h3>
+          <label for="buyProduct">Product</label>
+          <select id="buyProduct"></select>
+          <label for="buyQty">Quantity</label>
+          <input id="buyQty" type="number" min="1" value="1" />
+          <label for="buyNote">Note (supplier, etc.)</label>
+          <input id="buyNote" type="text" placeholder="e.g. supplier order" />
+          <div style="margin-top:8px" class="flex">
+            <button id="btnBuy">Add Purchase</button>
+            <button id="btnBuyQuick" class="ghost small">+10</button>
+          </div>
+        </div>
+
+        <div style="height:12px"></div>
+
+        <div style="border:1px solid #eef1f7;padding:12px;border-radius:8px">
+          <h3 style="margin:0 0 6px">Record Sale (to client)</h3>
+          <label for="sellClient">Client</label>
+          <select id="sellClient"></select>
+          <label for="sellProduct">Product</label>
+          <select id="sellProduct"></select>
+          <label for="sellQty">Quantity</label>
+          <input id="sellQty" type="number" min="1" value="1" />
+          <label for="sellNote">Note (event, delivery)</label>
+          <input id="sellNote" type="text" placeholder="e.g. event, delivery" />
+          <div style="margin-top:8px" class="flex">
+            <button id="btnSell">Record Sale</button>
+            <button id="btnSellQuick" class="ghost small">-1</button>
+          </div>
+        </div>
+
+        <div style="height:12px"></div>
+
+        <div style="border:1px solid #eef1f7;padding:12px;border-radius:8px">
+          <h3 style="margin:0 0 6px">Import / Export</h3>
+          <input id="importFile" type="file" accept="text/csv" />
+          <p class="muted" style="font-size:0.85rem;margin-top:8px">CSV format: timestamp,type,product,quantity,client,note</p>
+        </div>
+      </aside>
+    </div>
+
+    <footer>
+      <div class="muted">Predefined products: beer kegs and cases. Clients: La Baita, Vendita diretta, Golf Cafe Barza, ANPI, Osteria dei Mercanti, Arcobaleno.</div>
+    </footer>
+  </div>
+
+<script>
+const PRODUCTS = ['Fusto Hell','Fusto Weizen','Fusto Doppiomalto','Cassa Hell','Cassa Weizen','Cassa Doppiomalto','Cassa Gold','Cassa Analcolica','Cassa Jubi','Cassa Weizen Dunkel'];
+const CLIENTS = ['La Baita','Vendita diretta','Golf Cafe Barza','ANPI','Osteria dei Mercanti','Arcobaleno'];
+const KEY_INV = 'birre_inventory_v1';
+const KEY_TX = 'birre_transactions_v1';
+
+// Make all functions global for Safari
+window.loadData = function(){
+  const invRaw = localStorage.getItem(KEY_INV);
+  const txRaw = localStorage.getItem(KEY_TX);
+  let inventory = {};
+  if(invRaw){
+    try{ inventory = JSON.parse(invRaw); }catch(e){ inventory={}; }
+  } else {
+    PRODUCTS.forEach(p=>inventory[p]=0);
+    localStorage.setItem(KEY_INV, JSON.stringify(inventory));
+  }
+  let tx = [];
+  if(txRaw){ try{ tx = JSON.parse(txRaw); }catch(e){ tx=[]; } }
+  return {inventory, tx};
+};
+
+window.saveInventory = function(inv){ localStorage.setItem(KEY_INV, JSON.stringify(inv)); };
+window.saveTx = function(tx){ localStorage.setItem(KEY_TX, JSON.stringify(tx)); };
+
+window.renderInventory = function(){
+  const {inventory} = loadData();
+  const wrap = document.getElementById('inventory-wrap');
+  let html = '<table><thead><tr><th>Product</th><th>Quantity</th><th>Action</th></tr></thead><tbody>';
+  PRODUCTS.forEach(p=>{
+    const q = inventory[p]||0;
+    html += `<tr><td>${p}</td><td>${q}</td><td><button class='ghost small' data-product='${p}'>Edit</button></td></tr>`;
+  });
+  html += '</tbody></table>';
+  wrap.innerHTML = html;
+  document.querySelectorAll('#inventory-wrap button').forEach(btn=>{
+    btn.addEventListener('click',()=>{ adjustManual(btn.dataset.product); });
+  });
+};
+
+window.adjustManual = function(product){
+  const val = prompt('Enter current quantity for '+product, '0');
+  if(val!==null){
+    const n = parseInt(val,10);
+    if(isNaN(n)){ alert('Invalid number'); return; }
+    const data = loadData();
+    data.inventory[product] = n;
+    saveInventory(data.inventory);
+    renderInventory();
+    appendTx({type:'MANUAL', product, qty:n, note:'Manual set'});
+  }
+};
+
+window.populateSelects = function(){
+  const buyProduct = document.getElementById('buyProduct');
+  const sellProduct = document.getElementById('sellProduct');
+  const sellClient = document.getElementById('sellClient');
+  PRODUCTS.forEach(p=>{
+    buyProduct.appendChild(new Option(p,p));
+    sellProduct.appendChild(new Option(p,p));
+  });
+  CLIENTS.forEach(c=>{
+    sellClient.appendChild(new Option(c,c));
+  });
+};
+
+window.appendTx = function(tx){
+  const all = loadData().tx || [];
+  tx.timestamp = (new Date()).toISOString();
+  all.unshift(tx);
+  saveTx(all);
+  renderHistory();
+};
+
+window.renderHistory = function(){
+  const {tx} = loadData();
+  const el = document.getElementById('txHistory');
+  if(!tx || tx.length===0){ el.innerHTML='<div class="muted">No transactions recorded.</div>'; return; }
+  let html = '<ul style="list-style:none;padding:0;margin:0">';
+  tx.slice(0,200).forEach(t=>{
+    const time = new Date(t.timestamp).toLocaleString();
+    if(t.type==='ACQUISTO') html += `<li><strong>${time}:</strong> +${t.qty} ${t.product} (${t.note||''})</li>`;
+    else if(t.type==='VENDITA') html += `<li><strong>${time}:</strong> -${t.qty} ${t.product} → ${t.client} (${t.note||''})</li>`;
+    else html += `<li><strong>${time}:</strong> ${t.type} ${t.product} ${t.qty} (${t.note||''})</li>`;
+  });
+  html += '</ul>';
+  el.innerHTML = html;
+};
+
+// Add event listeners
+window.addEventListener('DOMContentLoaded',()=>{
+  populateSelects();
+  renderInventory();
+  renderHistory();
+
+  document.getElementById('btnBuy').addEventListener('click',()=>{
+    const product = document.getElementById('buyProduct').value;
+    const qty = parseInt(document.getElementById('buyQty').value||'0',10);
+    const note = document.getElementById('buyNote').value||'';
+    if(!product||qty<=0){ alert('Select product and quantity>0'); return; }
+    const data = loadData();
+    data.inventory[product] = (data.inventory[product]||0)+qty;
+    saveInventory(data.inventory);
+    appendTx({type:'ACQUISTO', product, qty, note});
+    renderInventory(); renderHistory();
+  });
+
+  document.getElementById('btnBuyQuick').addEventListener('click',()=>{
+    document.getElementById('buyQty').value=10;
+    document.getElementById('btnBuy').click();
+  });
+
+  document.getElementById('btnSell').addEventListener('click',()=>{
+    const product = document.getElementById('sellProduct').value;
+    const client = document.getElementById('sellClient').value;
+    const qty = parseInt(document.getElementById('sellQty').value||'0',10);
+    const note = document.getElementById('sellNote').value||'';
+    if(!product||qty<=0||!client){ alert('Select product, client and quantity>0'); return; }
+    const data = loadData();
+    const current = data.inventory[product]||0;
+    if(qty>current){ if(!confirm('Selling more than stock ('+current+'). Proceed?')) return; }
+    data.inventory[product] = current - qty;
+    saveInventory(data.inventory);
+    appendTx({type:'VENDITA', product, qty, client, note});
+    renderInventory(); renderHistory();
+  });
+
+  document.getElementById('btnSellQuick').addEventListener('click',()=>{
+    let val = parseInt(document.getElementById('sellQty').value||'1',10);
+    if(isNaN(val)) val=1;
+    document.getElementById('sellQty').value=Math.max(1,val-1);
+    document.getElementById('btnSell').click();
+  });
+
+  document.getElementById('exportCsv').addEventListener('click',()=>{
+    const {tx, inventory} = loadData();
+    let lines = [];
+    lines.push('type,timestamp,product,qty,client,note');
+    tx.forEach(t=>{ lines.push([t.type||'',t.timestamp||'',t.product||'',t.qty||'',t.client||'','"'+(t.note||'')+'"'].join(',')); });
+    lines.push('\nINVENTORY_SNAPSHOT');
+    Object.keys(inventory).forEach(k=>{ lines.push([k,inventory[k]].join(',')); });
+    const blob = new Blob([lines.join('\n')], {type:'text/csv;charset=utf-8;'});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a'); a.href=url; a.download='beer_inventory.csv'; document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+  });
+
+  document.getElementById('resetData').addEventListener('click',()=>{
+    if(!confirm('Reset ALL saved data?')) return;
+    localStorage.removeItem(KEY_INV); localStorage.removeItem(KEY_TX);
+    const d = loadData(); saveInventory(d.inventory); saveTx([]);
+    renderInventory(); renderHistory();
+  });
+
+  document.getElementById('importFile').addEventListener('change', async(e)=>{
+    const f = e.target.files[0]; if(!f) return;
+    const txt = await f.text();
+    const lines = txt.split(/\r?\n/).map(l=>l.trim()).filter(l=>l.length>0);
+    const inv = {}; const tx=[];
+    if(lines[0].startsWith('type,')){
+      let i=1; for(;i<lines.length;i++){ if(lines[i].startsWith('INVENTORY_SNAPSHOT')){ i++; break; }
+        const parts = parseCsvLine(lines[i]);
+        tx.push({type:parts[0], timestamp:parts[1], product:parts[2], qty:Number(parts[3])||0, client:parts[4], note:parts[5]||''});
+      }
+      for(;i<lines.length;i++){ const pparts = lines[i].split(','); inv[pparts[0]] = Number(pparts[1])||0; }
+      if(Object.keys(inv).length>0) saveInventory(Object.assign({}, loadData().inventory, inv));
+      if(tx.length>0) saveTx(tx.concat(loadData().tx||[]));
+      renderInventory(); renderHistory();
+      alert('Import completed. Check transactions and inventory.');
+    } else alert('CSV format not recognized.');
+    e.target.value='';
+  });
+});
+
+function parseCsvLine(line){
+  const parts=[]; let cur=''; let inq=false;
+  for(let i=0;i<line.length;i++){ const ch=line[i]; if(ch==='"'){ inq=!inq; continue; }
+    if(ch===','&&!inq){ parts.push(cur); cur=''; } else cur+=ch;
+  }
+  if(cur!=='') parts.push(cur);
+  return parts.map(p=>p.trim());
+}
+</script>
+</body>
+</html>
